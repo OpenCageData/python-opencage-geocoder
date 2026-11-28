@@ -386,7 +386,7 @@ class OpenCageGeocode:
     @backoff.on_exception(
         backoff.expo,
         (UnknownError, requests.exceptions.RequestException),
-        max_tries=5, max_time=backoff_max_time)
+        max_tries=5, max_time=backoff_max_time, logger=None)
     def _opencagedata_api_request(self, params):
         """Send a synchronous geocoding request to the OpenCage API.
 
@@ -456,7 +456,7 @@ class OpenCageGeocode:
     @backoff.on_exception(
         backoff.expo,
         _ASYNC_RETRY_EXCEPTIONS,
-        max_tries=5, max_time=backoff_max_time)
+        max_tries=5, max_time=backoff_max_time, logger=None)
     async def _opencage_async_request(self, params):
         """Send an async geocoding request to the OpenCage API.
 

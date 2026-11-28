@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import socket
 import threading
@@ -195,6 +196,38 @@ async def test_async_retries_after_timeout(monkeypatch):
 
     assert len(calls) == 2
     assert results == []
+
+
+def test_sync_retry_does_not_log_key(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+
+    def get_fails(url, params=None, **kwargs):
+        raise requests.exceptions.ConnectionError(f"connection lost {url}?{urlencode(params)}")
+
+    monkeypatch.setattr(requests, 'get', get_fails)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '1')
+
+    with pytest.raises(NetworkError):
+        OpenCageGeocode(KEY).geocode('whatever')
+
+    assert KEY not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_async_retry_does_not_log_key(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+
+    def get_fails(self, url, params=None, **kwargs):
+        raise aiohttp.ClientConnectionError(f"connection lost {url}?{urlencode(params)}")
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_fails)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '1')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(NetworkError):
+            await geocoder.geocode_async('whatever')
+
+    assert KEY not in caplog.text
 
 
 @pytest.mark.asyncio
