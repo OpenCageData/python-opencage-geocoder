@@ -150,6 +150,13 @@ class NetworkTimeoutError(NetworkError, asyncio.TimeoutError):
     """Exception raised when the request to the OpenCage API times out."""
 
 
+_ASYNC_RETRY_EXCEPTIONS = (
+    (UnknownError, aiohttp.ClientError, asyncio.TimeoutError)
+    if AIOHTTP_AVAILABLE
+    else (UnknownError, asyncio.TimeoutError)
+)
+
+
 class OpenCageGeocode:
     """Client for the OpenCage Geocoding API.
 
@@ -448,7 +455,7 @@ class OpenCageGeocode:
 
     @backoff.on_exception(
         backoff.expo,
-        (UnknownError, aiohttp.ClientError, asyncio.TimeoutError),
+        _ASYNC_RETRY_EXCEPTIONS,
         max_tries=5, max_time=backoff_max_time)
     async def _opencage_async_request(self, params):
         """Send an async geocoding request to the OpenCage API.
