@@ -446,6 +446,10 @@ class OpenCageGeocode:
             'User-Agent': f"opencage-python/{__version__} Python/{py_version} {client}/{client_version}{comment}"
         }
 
+    @backoff.on_exception(
+        backoff.expo,
+        (UnknownError, aiohttp.ClientError, asyncio.TimeoutError),
+        max_tries=5, max_time=backoff_max_time)
     async def _opencage_async_request(self, params):
         """Send an async geocoding request to the OpenCage API.
 

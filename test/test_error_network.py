@@ -125,6 +125,38 @@ async def test_async_connection_refused():
 
 
 @pytest.mark.asyncio
+async def test_async_retries_after_error(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        status = 200
+
+        async def json(self):
+            return {'results': []}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    def get_fails_once(self, url, params=None, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise aiohttp.ClientConnectionError("connection lost")
+        return FakeResponse()
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_fails_once)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        results = await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 2
+    assert results == []
+
+
+@pytest.mark.asyncio
 async def test_async_connection_timeout(monkeypatch):
     def get_that_times_out(self, url, params=None, **kwargs):
         raise aiohttp.ServerTimeoutError(f"Connection timeout to host {url}?{urlencode(params)}")
