@@ -396,7 +396,7 @@ class OpenCageGeocode:
             UnknownError: If the server returns an error or invalid JSON.
         """
         if self.session:
-            response = self.session.get(self.url, params=params, headers=self._opencage_headers('aiohttp'), timeout=30)
+            response = self.session.get(self.url, params=params, headers=self._opencage_headers('requests'), timeout=30)
         else:
             response = requests.get(self.url, params=params, headers=self._opencage_headers('requests'), timeout=30)
 
@@ -464,7 +464,12 @@ class OpenCageGeocode:
         """
         try:
             timeout = aiohttp.ClientTimeout(total=30)
-            async with self.session.get(self.url, params=params, ssl=self.sslcontext, timeout=timeout) as response:
+            async with self.session.get(
+                    self.url,
+                    params=params,
+                    headers=self._opencage_headers('aiohttp'),
+                    ssl=self.sslcontext,
+                    timeout=timeout) as response:
                 try:
                     response_json = await response.json()
                 except ValueError as excinfo:
