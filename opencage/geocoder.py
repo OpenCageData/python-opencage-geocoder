@@ -150,11 +150,9 @@ class NetworkTimeoutError(NetworkError, asyncio.TimeoutError):
     """Exception raised when the request to the OpenCage API times out."""
 
 
-_ASYNC_RETRY_EXCEPTIONS = (
-    (UnknownError, aiohttp.ClientError, asyncio.TimeoutError)
-    if AIOHTTP_AVAILABLE
-    else (UnknownError, asyncio.TimeoutError)
-)
+_ASYNC_RETRY_EXCEPTIONS = (UnknownError, asyncio.TimeoutError)
+if AIOHTTP_AVAILABLE:
+    _ASYNC_RETRY_EXCEPTIONS += (aiohttp.ClientError,)
 
 
 class OpenCageGeocode:

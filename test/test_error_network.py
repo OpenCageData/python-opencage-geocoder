@@ -12,7 +12,9 @@ import pytest
 import requests
 import responses
 
-from opencage.geocoder import OpenCageGeocode, NetworkError, NetworkTimeoutError, UnknownError
+from opencage.geocoder import (
+    ForbiddenError, NetworkError, NetworkTimeoutError, NotAuthorizedError,
+    OpenCageGeocode, RateLimitExceededError, SSLError, UnknownError)
 
 os.environ['BACKOFF_MAX_TIME'] = '1'
 
@@ -33,8 +35,8 @@ def closed_port():
 
 
 class FakeAioHttpResponse:
-    def __init__(self, results=None):
-        self.status = 200
+    def __init__(self, results=None, status=200):
+        self.status = status
         self._payload = {'results': results} if results is not None else {'spam': 'eggs'}
 
     async def json(self):
@@ -228,6 +230,48 @@ async def test_async_retry_does_not_log_key(monkeypatch, caplog):
             await geocoder.geocode_async('whatever')
 
     assert KEY not in caplog.text
+
+
+@pytest.mark.parametrize(('status', 'error'), [
+    (401, NotAuthorizedError),
+    (403, ForbiddenError),
+    (402, RateLimitExceededError),
+    (429, RateLimitExceededError),
+])
+@pytest.mark.asyncio
+async def test_async_terminal_status_not_retried(monkeypatch, status, error):
+    calls = []
+
+    def get_(self, url, params=None, **kwargs):
+        calls.append(1)
+        return FakeAioHttpResponse([], status=status)
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(error):
+            await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_async_ssl_error_not_retried(monkeypatch):
+    calls = []
+
+    def get_(self, url, params=None, **kwargs):
+        calls.append(1)
+        raise aiohttp.ClientSSLError(None, OSError("certificate verify failed"))
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(SSLError):
+            await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio
