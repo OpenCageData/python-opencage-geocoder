@@ -150,6 +150,11 @@ class NetworkTimeoutError(NetworkError, asyncio.TimeoutError):
     """Exception raised when the request to the OpenCage API times out."""
 
 
+_ASYNC_RETRY_EXCEPTIONS = (UnknownError, asyncio.TimeoutError)
+if AIOHTTP_AVAILABLE:
+    _ASYNC_RETRY_EXCEPTIONS += (aiohttp.ClientError,)
+
+
 class OpenCageGeocode:
     """Client for the OpenCage Geocoding API.
 
@@ -379,7 +384,7 @@ class OpenCageGeocode:
     @backoff.on_exception(
         backoff.expo,
         (UnknownError, requests.exceptions.RequestException),
-        max_tries=5, max_time=backoff_max_time)
+        max_tries=5, max_time=backoff_max_time, logger=None)
     def _opencagedata_api_request(self, params):
         """Send a synchronous geocoding request to the OpenCage API.
 
@@ -396,7 +401,7 @@ class OpenCageGeocode:
             UnknownError: If the server returns an error or invalid JSON.
         """
         if self.session:
-            response = self.session.get(self.url, params=params, headers=self._opencage_headers('aiohttp'), timeout=30)
+            response = self.session.get(self.url, params=params, headers=self._opencage_headers('requests'), timeout=30)
         else:
             response = requests.get(self.url, params=params, headers=self._opencage_headers('requests'), timeout=30)
 
@@ -446,6 +451,10 @@ class OpenCageGeocode:
             'User-Agent': f"opencage-python/{__version__} Python/{py_version} {client}/{client_version}{comment}"
         }
 
+    @backoff.on_exception(
+        backoff.expo,
+        _ASYNC_RETRY_EXCEPTIONS,
+        max_tries=5, max_time=backoff_max_time, logger=None)
     async def _opencage_async_request(self, params):
         """Send an async geocoding request to the OpenCage API.
 
@@ -464,7 +473,12 @@ class OpenCageGeocode:
         """
         try:
             timeout = aiohttp.ClientTimeout(total=30)
-            async with self.session.get(self.url, params=params, ssl=self.sslcontext, timeout=timeout) as response:
+            async with self.session.get(
+                    self.url,
+                    params=params,
+                    headers=self._opencage_headers('aiohttp'),
+                    ssl=self.sslcontext,
+                    timeout=timeout) as response:
                 try:
                     response_json = await response.json()
                 except ValueError as excinfo:

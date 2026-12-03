@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import socket
 import threading
@@ -11,7 +12,9 @@ import pytest
 import requests
 import responses
 
-from opencage.geocoder import OpenCageGeocode, NetworkError, NetworkTimeoutError, UnknownError
+from opencage.geocoder import (
+    ForbiddenError, NetworkError, NetworkTimeoutError, NotAuthorizedError,
+    OpenCageGeocode, RateLimitExceededError, SSLError, UnknownError)
 
 os.environ['BACKOFF_MAX_TIME'] = '1'
 
@@ -29,6 +32,21 @@ def closed_port():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
+
+
+class FakeAioHttpResponse:
+    def __init__(self, results=None, status=200):
+        self.status = status
+        self._payload = {'results': results} if results is not None else {'spam': 'eggs'}
+
+    async def json(self):
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
 
 
 class HtmlErrorPageHandler(BaseHTTPRequestHandler):
@@ -122,6 +140,138 @@ async def test_async_connection_refused():
 
     assert not isinstance(excinfo.value, NetworkTimeoutError)
     assert_key_not_exposed(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_async_retries_after_client_error(monkeypatch):
+    calls = []
+
+    def get_fails_once(self, url, params=None, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise aiohttp.ClientConnectionError("connection lost")
+        return FakeAioHttpResponse([])
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_fails_once)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        results = await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 2
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_async_retries_after_unknown_error(monkeypatch):
+    calls = []
+
+    def get_bad_then_good(self, url, params=None, **kwargs):
+        calls.append(1)
+        return FakeAioHttpResponse(None if len(calls) == 1 else [])
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_bad_then_good)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        results = await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 2
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_async_retries_after_timeout(monkeypatch):
+    calls = []
+
+    def get_times_out_once(self, url, params=None, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise asyncio.TimeoutError()
+        return FakeAioHttpResponse([])
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_times_out_once)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        results = await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 2
+    assert results == []
+
+
+def test_sync_retry_does_not_log_key(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+
+    def get_fails(url, params=None, **kwargs):
+        raise requests.exceptions.ConnectionError(f"connection lost {url}?{urlencode(params)}")
+
+    monkeypatch.setattr(requests, 'get', get_fails)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '1')
+
+    with pytest.raises(NetworkError):
+        OpenCageGeocode(KEY).geocode('whatever')
+
+    assert KEY not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_async_retry_does_not_log_key(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+
+    def get_fails(self, url, params=None, **kwargs):
+        raise aiohttp.ClientConnectionError(f"connection lost {url}?{urlencode(params)}")
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_fails)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '1')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(NetworkError):
+            await geocoder.geocode_async('whatever')
+
+    assert KEY not in caplog.text
+
+
+@pytest.mark.parametrize(('status', 'error'), [
+    (401, NotAuthorizedError),
+    (403, ForbiddenError),
+    (402, RateLimitExceededError),
+    (429, RateLimitExceededError),
+])
+@pytest.mark.asyncio
+async def test_async_terminal_status_not_retried(monkeypatch, status, error):
+    calls = []
+
+    def get_(self, url, params=None, **kwargs):
+        calls.append(1)
+        return FakeAioHttpResponse([], status=status)
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(error):
+            await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_async_ssl_error_not_retried(monkeypatch):
+    calls = []
+
+    def get_(self, url, params=None, **kwargs):
+        calls.append(1)
+        raise aiohttp.ClientSSLError(None, OSError("certificate verify failed"))
+
+    monkeypatch.setattr(aiohttp.ClientSession, 'get', get_)
+    monkeypatch.setenv('BACKOFF_MAX_TIME', '10')
+
+    async with OpenCageGeocode(KEY) as geocoder:
+        with pytest.raises(SSLError):
+            await geocoder.geocode_async('whatever')
+
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio
