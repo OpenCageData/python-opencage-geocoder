@@ -1,3 +1,9 @@
+v3.5.1 Thu Dec 03 2026
+  Switch from unmaintained `backoff` to the `python-backoff` fork (fixes DeprecationWarning on Python 3.14+)
+  Async: like with sync, retry requests on transient failures
+  Async: like with sync, send the OpenCage User-Agent header
+  Backoff retry logs no longer include the full request URL
+
 v3.5.0 Wed Oct 28 2026
   Requires python 3.10
   Added python 3.15 to test matrix
